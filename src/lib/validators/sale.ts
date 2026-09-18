@@ -30,6 +30,38 @@ export const saleSchema = z.object({
     .string()
     .min(10, "Customer phone number must be at least 10 digits"),
   customerAddress: z.string().optional().default(""),
+  invoiceDate: z
+    .string()
+    .min(1, "Bill / Invoice date is required")
+    .refine(
+      (val) => {
+        if (!val) return false;
+        // Accept DD/MM/YYYY, DD-MM-YYYY, or YYYY-MM-DD
+        const dmy = val.trim().match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/);
+        if (dmy) {
+          const d = parseInt(dmy[1], 10);
+          const m = parseInt(dmy[2], 10);
+          const y = parseInt(dmy[3], 10);
+          return d >= 1 && d <= 31 && m >= 1 && m <= 12 && y >= 1900 && y <= 2100;
+        }
+        const ymd = val.trim().match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/);
+        if (ymd) {
+          const y = parseInt(ymd[1], 10);
+          const m = parseInt(ymd[2], 10);
+          const d = parseInt(ymd[3], 10);
+          return d >= 1 && d <= 31 && m >= 1 && m <= 12;
+        }
+        return !isNaN(new Date(val).getTime());
+      },
+      { message: "Please enter valid date in DD/MM/YYYY format" }
+    )
+    .default(() => {
+      const now = new Date();
+      const d = String(now.getDate()).padStart(2, "0");
+      const m = String(now.getMonth() + 1).padStart(2, "0");
+      const y = now.getFullYear();
+      return `${d}/${m}/${y}`;
+    }),
   discount: z.coerce.number().min(0, "Discount cannot be negative").default(0),
   paymentStatus: z.enum(["PAID", "PENDING", "PARTIAL"]).default("PAID"),
   paymentMethod: z.enum(["Cash", "UPI / GPay", "Card", "Bank Transfer"]).default("Cash"),

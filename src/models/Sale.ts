@@ -37,6 +37,7 @@ export interface ISale extends Document {
   paymentMethod: "Cash" | "UPI / GPay" | "Card" | "Bank Transfer";
   showGst?: boolean;
   soldBy: mongoose.Types.ObjectId;
+  invoiceDate?: Date;
   createdAt: Date;
 }
 
@@ -85,6 +86,7 @@ const SaleSchema = new Schema<ISale>(
     },
     showGst: { type: Boolean, default: true },
     soldBy: { type: Schema.Types.ObjectId, ref: "User", required: true },
+    invoiceDate: { type: Date },
   },
   {
     timestamps: { createdAt: true, updatedAt: false },

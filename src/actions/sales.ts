@@ -136,6 +136,32 @@ export async function createSale(input: SaleInput): Promise<ActionResult<{ saleI
       const sgstAmount = showGst ? Math.round(((taxableBase * 1.5) / 100) * 100) / 100 : 0;
       const totalAmount = Math.max(0, taxableBase + cgstAmount + sgstAmount);
 
+      // Parse manual invoice date (supports Indian DD/MM/YYYY, DD-MM-YYYY, or YYYY-MM-DD)
+      let saleDate = new Date();
+      if (validated.data.invoiceDate) {
+        const raw = validated.data.invoiceDate.trim();
+        const dmyMatch = raw.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/);
+        const ymdMatch = raw.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/);
+        const now = new Date();
+
+        if (dmyMatch) {
+          const d = parseInt(dmyMatch[1], 10);
+          const m = parseInt(dmyMatch[2], 10);
+          const y = parseInt(dmyMatch[3], 10);
+          saleDate = new Date(y, m - 1, d, now.getHours(), now.getMinutes(), now.getSeconds());
+        } else if (ymdMatch) {
+          const y = parseInt(ymdMatch[1], 10);
+          const m = parseInt(ymdMatch[2], 10);
+          const d = parseInt(ymdMatch[3], 10);
+          saleDate = new Date(y, m - 1, d, now.getHours(), now.getMinutes(), now.getSeconds());
+        } else {
+          const parsed = new Date(raw);
+          if (!isNaN(parsed.getTime())) {
+            saleDate = parsed;
+          }
+        }
+      }
+
       // Create sale bill record with tenantId
       const newSale = await Sale.create(
         [
@@ -151,6 +177,8 @@ export async function createSale(input: SaleInput): Promise<ActionResult<{ saleI
             paymentMethod: validated.data.paymentMethod || "Cash",
             showGst: validated.data.showGst ?? true,
             soldBy: new mongoose.Types.ObjectId(userId),
+            createdAt: saleDate,
+            invoiceDate: saleDate,
           },
         ],
         { session }

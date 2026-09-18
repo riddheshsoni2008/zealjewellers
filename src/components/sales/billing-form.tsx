@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useRef } from "react";
 import { useForm, useFieldArray } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { saleSchema, SaleInput } from "@/lib/validators/sale";
@@ -23,6 +23,7 @@ import {
   MapPin,
   Sparkles,
   ClipboardCheck,
+  Calendar,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 
@@ -45,8 +46,26 @@ interface BillingFormProps {
   };
 }
 
+const getTodayIndianDate = () => {
+  const now = new Date();
+  const d = String(now.getDate()).padStart(2, "0");
+  const m = String(now.getMonth() + 1).padStart(2, "0");
+  const y = now.getFullYear();
+  return `${d}/${m}/${y}`;
+};
+
+const getYesterdayIndianDate = () => {
+  const yesterday = new Date();
+  yesterday.setDate(yesterday.getDate() - 1);
+  const d = String(yesterday.getDate()).padStart(2, "0");
+  const m = String(yesterday.getMonth() + 1).padStart(2, "0");
+  const y = yesterday.getFullYear();
+  return `${d}/${m}/${y}`;
+};
+
 export function BillingForm({ products, rates }: BillingFormProps) {
   const router = useRouter();
+  const datePickerRef = useRef<HTMLInputElement>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [completedSale, setCompletedSale] = useState<any | null>(null);
   const [invoiceModalOpen, setInvoiceModalOpen] = useState(false);
@@ -72,6 +91,7 @@ export function BillingForm({ products, rates }: BillingFormProps) {
       customerName: "",
       customerPhone: "",
       customerAddress: "",
+      invoiceDate: getTodayIndianDate(),
       showGst: true,
       discount: 0,
       items: [
@@ -282,6 +302,24 @@ export function BillingForm({ products, rates }: BillingFormProps) {
         toast.success("Sale bill submitted successfully!");
         
         // Format object for instant invoice modal display
+        let finalCreatedAt = new Date().toISOString();
+        if (values.invoiceDate) {
+          const raw = values.invoiceDate.trim();
+          const dmyMatch = raw.match(/^(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})$/);
+          if (dmyMatch) {
+            const d = parseInt(dmyMatch[1], 10);
+            const m = parseInt(dmyMatch[2], 10);
+            const y = parseInt(dmyMatch[3], 10);
+            const now = new Date();
+            finalCreatedAt = new Date(y, m - 1, d, now.getHours(), now.getMinutes(), now.getSeconds()).toISOString();
+          } else {
+            const parsed = new Date(values.invoiceDate);
+            if (!isNaN(parsed.getTime())) {
+              finalCreatedAt = parsed.toISOString();
+            }
+          }
+        }
+
         setCompletedSale({
           _id: typeof res.data === "string" ? res.data : (res.data?.saleId || ""),
           customerName: values.customerName,
@@ -293,7 +331,7 @@ export function BillingForm({ products, rates }: BillingFormProps) {
           items: values.items,
           discount: values.discount,
           totalAmount: grandTotal,
-          createdAt: new Date().toISOString(),
+          createdAt: finalCreatedAt,
         });
         setInvoiceModalOpen(true);
 
@@ -301,6 +339,7 @@ export function BillingForm({ products, rates }: BillingFormProps) {
           customerName: "",
           customerPhone: "",
           customerAddress: "",
+          invoiceDate: getTodayIndianDate(),
           showGst: true,
           discount: 0,
           items: [],
@@ -371,7 +410,90 @@ export function BillingForm({ products, rates }: BillingFormProps) {
                   )}
                 </div>
 
-                <div className="sm:col-span-2">
+                <div>
+                  <div className="flex items-center justify-between">
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                      Bill / Invoice Date * (બિલ તારીખ)
+                    </label>
+                    <span className="text-[10px] font-mono text-amber-700 dark:text-amber-400 font-semibold">
+                      DD/MM/YYYY
+                    </span>
+                  </div>
+                  <div className="mt-1 relative flex items-center">
+                    <Calendar className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400 pointer-events-none" />
+                    <Input
+                      type="text"
+                      inputMode="numeric"
+                      placeholder="DD/MM/YYYY (e.g. 18/09/2026)"
+                      maxLength={10}
+                      className="pl-9 pr-10 font-mono text-sm tracking-wide font-medium"
+                      {...register("invoiceDate")}
+                      onChange={(e) => {
+                        let val = e.target.value.replace(/[^\d/]/g, "");
+                        const digits = val.replace(/\D/g, "");
+                        if (digits.length <= 2) {
+                          val = digits;
+                        } else if (digits.length <= 4) {
+                          val = `${digits.slice(0, 2)}/${digits.slice(2)}`;
+                        } else {
+                          val = `${digits.slice(0, 2)}/${digits.slice(2, 4)}/${digits.slice(4, 8)}`;
+                        }
+                        setValue("invoiceDate", val, { shouldValidate: true });
+                      }}
+                      disabled={isSubmitting}
+                    />
+                    <input
+                      type="date"
+                      ref={datePickerRef}
+                      className="sr-only"
+                      tabIndex={-1}
+                      onChange={(e) => {
+                        if (e.target.value) {
+                          const [y, m, d] = e.target.value.split("-");
+                          setValue("invoiceDate", `${d}/${m}/${y}`, { shouldValidate: true });
+                        }
+                      }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        try {
+                          datePickerRef.current?.showPicker?.();
+                        } catch {
+                          datePickerRef.current?.focus();
+                        }
+                      }}
+                      title="Open Calendar (તારીખ પસંદ કરો)"
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-amber-600 dark:hover:text-amber-400 cursor-pointer transition-colors"
+                    >
+                      <Calendar className="h-4 w-4" />
+                    </button>
+                  </div>
+                  <div className="flex items-center gap-2 mt-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setValue("invoiceDate", getTodayIndianDate(), { shouldValidate: true })}
+                      className="text-[11px] font-medium text-amber-700 dark:text-amber-400 hover:underline cursor-pointer"
+                    >
+                      Today (આજે)
+                    </button>
+                    <span className="text-slate-300 dark:text-slate-700">•</span>
+                    <button
+                      type="button"
+                      onClick={() => setValue("invoiceDate", getYesterdayIndianDate(), { shouldValidate: true })}
+                      className="text-[11px] font-medium text-slate-500 hover:text-slate-700 dark:hover:text-slate-300 hover:underline cursor-pointer"
+                    >
+                      Yesterday (ગઈકાલે)
+                    </button>
+                  </div>
+                  {errors.invoiceDate && (
+                    <p className="mt-1 text-xs text-rose-500">
+                      {errors.invoiceDate.message}
+                    </p>
+                  )}
+                </div>
+
+                <div>
                   <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
                     Customer Address / City (સરનામું)
                   </label>
@@ -1101,6 +1223,15 @@ export function BillingForm({ products, rates }: BillingFormProps) {
                       </div>
                     </div>
                   )}
+                </div>
+
+                <div className="flex items-center justify-between text-xs py-2 px-3 bg-amber-50/70 dark:bg-amber-950/30 rounded-lg border border-amber-200 dark:border-amber-800/50 text-slate-700 dark:text-slate-300">
+                  <span className="flex items-center gap-1.5 font-medium text-amber-900 dark:text-amber-400">
+                    <Calendar className="h-3.5 w-3.5" /> Bill Date (તારીખ):
+                  </span>
+                  <span className="font-bold text-slate-900 dark:text-slate-100 font-mono">
+                    {watch("invoiceDate") || "Not set"}
+                  </span>
                 </div>
 
                 <div className="rounded-xl bg-amber-50 dark:bg-amber-500/10 p-4 border border-amber-300 dark:border-amber-500/30">
