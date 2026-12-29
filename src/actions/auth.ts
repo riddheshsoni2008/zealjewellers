@@ -18,6 +18,48 @@ export type ActionResult<T = unknown> =
   | { success: true; data: T }
   | { success: false; error: string };
 
+function getDatabaseErrorMessage(error: unknown, fallback: string): string {
+  const errMsg =
+    error instanceof Error
+      ? error.message
+      : typeof error === "string"
+        ? error
+        : "";
+
+  if (errMsg.includes("MONGODB_URI is not configured")) {
+    return "Database URI (MONGODB_URI) is missing in Vercel environment variables.";
+  }
+  if (errMsg.includes("ENOTFOUND") || errMsg.includes("querySrv")) {
+    return "Cannot reach the MongoDB server. Check if your MongoDB Atlas cluster is paused or the connection URI is valid.";
+  }
+  if (
+    errMsg.includes("Authentication failed") ||
+    errMsg.includes("bad auth") ||
+    errMsg.toLowerCase().includes("auth failed")
+  ) {
+    return "Database authentication failed. Check MongoDB username/password in Vercel MONGODB_URI.";
+  }
+  if (
+    errMsg.includes("timed out") ||
+    errMsg.includes("ETIMEDOUT") ||
+    errMsg.includes("serverSelectionTimeout") ||
+    errMsg.includes("MongooseServerSelectionError") ||
+    errMsg.includes("Could not connect") ||
+    errMsg.includes("SSL") ||
+    errMsg.includes("tlsv1")
+  ) {
+    return "Database connection timed out. Check MongoDB Atlas Network Access (allow 0.0.0.0/0 for Vercel) and cluster status.";
+  }
+  if (errMsg.includes("ECONNREFUSED")) {
+    return "Database connection refused. Check MONGODB_URI and ensure the database server is running.";
+  }
+  if (errMsg.includes("duplicate key") || errMsg.includes("E11000")) {
+    return "An account with this email already exists.";
+  }
+
+  return errMsg ? `${fallback} (${errMsg})` : fallback;
+}
+
 export async function loginUser(values: LoginInput): Promise<ActionResult<string>> {
   const validated = loginSchema.safeParse(values);
   if (!validated.success) {
@@ -41,10 +83,33 @@ export async function loginUser(values: LoginInput): Promise<ActionResult<string
       throw error;
     }
     if (error instanceof AuthError) {
-      return { success: false, error: "Invalid email or password. Please check your credentials." };
+      if (error.type === "CredentialsSignin") {
+        return {
+          success: false,
+          error: "Invalid email or password. Please check your credentials.",
+        };
+      }
+      const causeErr =
+        (error.cause as { err?: unknown } | undefined)?.err ??
+        error.cause ??
+        error;
+      console.error("Login auth error:", error.type, causeErr);
+      return {
+        success: false,
+        error: getDatabaseErrorMessage(
+          causeErr,
+          "Authentication failed. Please try again."
+        ),
+      };
     }
     console.error("Login error:", error);
-    return { success: false, error: "An unexpected error occurred during login" };
+    return {
+      success: false,
+      error: getDatabaseErrorMessage(
+        error,
+        "An unexpected error occurred during login"
+      ),
+    };
   }
 }
 
@@ -61,7 +126,8 @@ export async function resetUserPassword(
 
   try {
     await connectDB();
-    const user = await User.findOne({ email: validated.data.email.toLowerCase().trim() });
+    const normalizedEmail = validated.data.email.toLowerCase().trim();
+    const user = await User.findOne({ email: normalizedEmail }).select("_id").lean();
     if (!user) {
       return {
         success: false,
@@ -70,8 +136,13 @@ export async function resetUserPassword(
     }
 
     const hashedPassword = await bcrypt.hash(validated.data.newPassword, 10);
-    user.passwordHash = hashedPassword;
-    await user.save();
+    // Use $set via findByIdAndUpdate so only passwordHash is modified and
+    // unrelated fields on existing user documents are never altered or blocked by validation.
+    await User.findByIdAndUpdate(
+      user._id,
+      { $set: { passwordHash: hashedPassword } },
+      { new: false }
+    );
 
     return {
       success: true,
@@ -81,7 +152,10 @@ export async function resetUserPassword(
     console.error("Reset password error:", error);
     return {
       success: false,
-      error: "Failed to reset password. Please try again.",
+      error: getDatabaseErrorMessage(
+        error,
+        "Failed to reset password. Please try again."
+      ),
     };
   }
 }
@@ -122,44 +196,13 @@ export async function registerUser(
   } catch (error: any) {
     console.error("Register user error:", error?.message || error);
     console.error("Full error details:", JSON.stringify(error, Object.getOwnPropertyNames(error || {}), 2));
-    
-    // Provide specific error messages based on the type of failure
-    const errMsg = error?.message || "";
-    
-    if (errMsg.includes("ENOTFOUND") || errMsg.includes("querySrv")) {
-      return {
-        success: false,
-        error: "Cannot reach the database server. Please check your internet connection.",
-      };
-    }
-    if (errMsg.includes("Authentication failed") || errMsg.includes("auth")) {
-      return {
-        success: false,
-        error: "Database authentication failed. Please contact admin.",
-      };
-    }
-    if (errMsg.includes("timed out") || errMsg.includes("serverSelectionTimeout")) {
-      return {
-        success: false,
-        error: "Database connection timed out. Your IP may not be whitelisted in MongoDB Atlas.",
-      };
-    }
-    if (errMsg.includes("ECONNREFUSED")) {
-      return {
-        success: false,
-        error: "Database connection refused. Server may be down.",
-      };
-    }
-    if (errMsg.includes("duplicate key") || errMsg.includes("E11000")) {
-      return {
-        success: false,
-        error: "An account with this email already exists.",
-      };
-    }
-    
+
     return {
       success: false,
-      error: `Registration failed: ${errMsg || "Unable to connect to server. Please try again in a moment."}`,
+      error: getDatabaseErrorMessage(
+        error,
+        "Registration failed: Unable to connect to server. Please try again in a moment."
+      ),
     };
   }
 }

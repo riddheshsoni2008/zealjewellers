@@ -112,10 +112,16 @@ export default function LoginPage() {
         resetRegForm();
 
         try {
-          await loginUser({
+          const loginRes = await loginUser({
             email: values.email,
             password: values.password,
           });
+          if (!loginRes.success) {
+            toast.error(loginRes.error || "Account created. Please sign in.");
+            setLoginValue("email", values.email);
+            setLoginValue("password", values.password);
+            setActiveTab("login");
+          }
         } catch (loginErr: any) {
           if (loginErr?.digest?.includes("NEXT_REDIRECT")) {
             return;
